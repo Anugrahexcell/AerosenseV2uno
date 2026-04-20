@@ -13,6 +13,13 @@
 #define TFT_HOR_RES 480
 #define TFT_VER_RES 320
 #define BTN 15
+#define CO2_MIN 400
+#define CO2_MAX 5000
+#define CO2_THRESHOLD_GOOD 1000
+#define CO2_THRESHOLD_MODERATE 2000
+#define CO2_COLOR_GOOD 0x00AA00
+#define CO2_COLOR_MODERATE 0xE6B800
+#define CO2_COLOR_POOR 0xCC0000
 
 TFT_eSPI tft = TFT_eSPI();
 DHT dht(DHTPIN, DHTTYPE);
@@ -56,15 +63,15 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
 uint32_t my_tick() { return millis(); }
 
 const char* getCO2Status(int ppm) {
-  if (ppm < 1000) return "BAIK";
-  if (ppm < 2000) return "SEDANG";
+  if (ppm < CO2_THRESHOLD_GOOD) return "BAIK";
+  if (ppm < CO2_THRESHOLD_MODERATE) return "SEDANG";
   return "BURUK";
 }
 
 lv_color_t getCO2StatusColor(int ppm) {
-  if (ppm < 1000) return lv_color_hex(0x00AA00);
-  if (ppm < 2000) return lv_color_hex(0xE6B800);
-  return lv_color_hex(0xCC0000);
+  if (ppm < CO2_THRESHOLD_GOOD) return lv_color_hex(CO2_COLOR_GOOD);
+  if (ppm < CO2_THRESHOLD_MODERATE) return lv_color_hex(CO2_COLOR_MODERATE);
+  return lv_color_hex(CO2_COLOR_POOR);
 }
 
 // ===== SPLASH =====
@@ -130,10 +137,12 @@ void createMainScreen() {
   arc_co2 = lv_arc_create(main_screen);
   lv_obj_set_size(arc_co2, 100, 100);
   lv_obj_align(arc_co2, LV_ALIGN_RIGHT_MID, -30, 0);
-  lv_arc_set_range(arc_co2, 400, 5000);
+  lv_arc_set_range(arc_co2, CO2_MIN, CO2_MAX);
 
   label_co2 = lv_label_create(main_screen);
-  lv_label_set_text(label_co2, "400");
+  char co2DefaultText[16];
+  snprintf(co2DefaultText, sizeof(co2DefaultText), "%d", CO2_MIN);
+  lv_label_set_text(label_co2, co2DefaultText);
   lv_obj_align_to(label_co2, arc_co2, LV_ALIGN_CENTER, 0, 0);
 
   lv_obj_t *co2_text = lv_label_create(main_screen);
@@ -142,7 +151,7 @@ void createMainScreen() {
 
   label_co2_status = lv_label_create(main_screen);
   lv_label_set_text(label_co2_status, "BAIK");
-  lv_obj_set_style_text_color(label_co2_status, getCO2StatusColor(400), 0);
+  lv_obj_set_style_text_color(label_co2_status, getCO2StatusColor(CO2_MIN), 0);
   lv_obj_align_to(label_co2_status, arc_co2, LV_ALIGN_OUT_BOTTOM_MID, 0, 28);
 
   lv_screen_load(main_screen);
@@ -152,11 +161,10 @@ void createMainScreen() {
 void updateSensor() {
   float h = dht.readHumidity();
   float t = dht.readTemperature();
-  int mq = analogRead(MQ7PIN) / 10;
-  if (mq < 400) mq = 400;
-  if (mq > 5000) mq = 5000;
-  const char* co2Status = getCO2Status(mq);
-  lv_color_t co2Color = getCO2StatusColor(mq);
+  int co2Ppm = analogRead(MQ7PIN) / 10;
+  co2Ppm = constrain(co2Ppm, CO2_MIN, CO2_MAX);
+  const char* co2Status = getCO2Status(co2Ppm);
+  lv_color_t co2Color = getCO2StatusColor(co2Ppm);
 
   // retry + filter
   if (isnan(h) || isnan(t) || t > 60 || t < 0) {
@@ -172,12 +180,12 @@ void updateSensor() {
     }
   }
 
-  Serial.printf("Humidity: %.1f %%  Temp: %.1f °C  CO2: %d ppm (%s)\n", h, t, mq, co2Status);
+  Serial.printf("Humidity: %.1f %%  Temp: %.1f °C  CO2: %d ppm (%s)\n", h, t, co2Ppm, co2Status);
 
   // ===== UPDATE UI =====
   lv_arc_set_value(arc_temp, t);
   lv_arc_set_value(arc_hum, h);
-  lv_arc_set_value(arc_co2, mq);
+  lv_arc_set_value(arc_co2, co2Ppm);
   lv_obj_set_style_arc_color(arc_co2, co2Color, LV_PART_INDICATOR);
 
   char buf[32];
@@ -188,7 +196,7 @@ void updateSensor() {
   snprintf(buf, sizeof(buf), "%.1f %%", h);
   lv_label_set_text(label_hum, buf);
 
-  snprintf(buf, sizeof(buf), "%d", mq);
+  snprintf(buf, sizeof(buf), "%d", co2Ppm);
   lv_label_set_text(label_co2, buf);
   lv_label_set_text(label_co2_status, co2Status);
   lv_obj_set_style_text_color(label_co2_status, co2Color, 0);
@@ -201,7 +209,7 @@ void updateSensor() {
 
     String jsonData = "[{\"Temp\":\"" + String(t,1) +
                       "\",\"Hum\":\"" + String(h,1) +
-                      "\",\"CO2\":\"" + String(mq) + "\"}]";
+                      "\",\"CO2\":\"" + String(co2Ppm) + "\"}]";
 
     int code = http.POST(jsonData);
     Serial.print("HTTP Response: ");
