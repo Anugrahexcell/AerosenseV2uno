@@ -33,7 +33,7 @@ lv_obj_t *splash_screen, *main_screen;
 lv_obj_t *loading_bar;
 
 lv_obj_t *arc_temp, *arc_hum, *arc_co2;
-lv_obj_t *label_temp, *label_hum, *label_co2;
+lv_obj_t *label_temp, *label_hum, *label_co2, *label_co2_status;
 
 bool splash_done = false;
 unsigned long splash_start = 0;
@@ -54,6 +54,18 @@ void my_disp_flush(lv_display_t *disp, const lv_area_t *area, uint8_t *px_map) {
 }
 
 uint32_t my_tick() { return millis(); }
+
+const char* getCO2Status(int ppm) {
+  if (ppm < 1000) return "BAIK";
+  if (ppm < 2000) return "SEDANG";
+  return "BURUK";
+}
+
+lv_color_t getCO2StatusColor(int ppm) {
+  if (ppm < 1000) return lv_color_hex(0x00AA00);
+  if (ppm < 2000) return lv_color_hex(0xE6B800);
+  return lv_color_hex(0xCC0000);
+}
 
 // ===== SPLASH =====
 void createSplashScreen() {
@@ -118,15 +130,20 @@ void createMainScreen() {
   arc_co2 = lv_arc_create(main_screen);
   lv_obj_set_size(arc_co2, 100, 100);
   lv_obj_align(arc_co2, LV_ALIGN_RIGHT_MID, -30, 0);
-  lv_arc_set_range(arc_co2, 0, 1000);
+  lv_arc_set_range(arc_co2, 400, 5000);
 
   label_co2 = lv_label_create(main_screen);
-  lv_label_set_text(label_co2, "0");
+  lv_label_set_text(label_co2, "400");
   lv_obj_align_to(label_co2, arc_co2, LV_ALIGN_CENTER, 0, 0);
 
   lv_obj_t *co2_text = lv_label_create(main_screen);
   lv_label_set_text(co2_text, "CO2");
   lv_obj_align_to(co2_text, arc_co2, LV_ALIGN_OUT_BOTTOM_MID, 0, 10);
+
+  label_co2_status = lv_label_create(main_screen);
+  lv_label_set_text(label_co2_status, "BAIK");
+  lv_obj_set_style_text_color(label_co2_status, getCO2StatusColor(400), 0);
+  lv_obj_align_to(label_co2_status, arc_co2, LV_ALIGN_OUT_BOTTOM_MID, 0, 28);
 
   lv_screen_load(main_screen);
 }
@@ -136,6 +153,10 @@ void updateSensor() {
   float h = dht.readHumidity();
   float t = dht.readTemperature();
   int mq = analogRead(MQ7PIN) / 10;
+  if (mq < 400) mq = 400;
+  if (mq > 5000) mq = 5000;
+  const char* co2Status = getCO2Status(mq);
+  lv_color_t co2Color = getCO2StatusColor(mq);
 
   // retry + filter
   if (isnan(h) || isnan(t) || t > 60 || t < 0) {
@@ -151,12 +172,13 @@ void updateSensor() {
     }
   }
 
-  Serial.printf("Humidity: %.1f %%  Temp: %.1f °C  CO2: %d\n", h, t, mq);
+  Serial.printf("Humidity: %.1f %%  Temp: %.1f °C  CO2: %d ppm (%s)\n", h, t, mq, co2Status);
 
   // ===== UPDATE UI =====
   lv_arc_set_value(arc_temp, t);
   lv_arc_set_value(arc_hum, h);
   lv_arc_set_value(arc_co2, mq);
+  lv_obj_set_style_arc_color(arc_co2, co2Color, LV_PART_INDICATOR);
 
   char buf[32];
 
@@ -168,6 +190,8 @@ void updateSensor() {
 
   snprintf(buf, sizeof(buf), "%d", mq);
   lv_label_set_text(label_co2, buf);
+  lv_label_set_text(label_co2_status, co2Status);
+  lv_obj_set_style_text_color(label_co2_status, co2Color, 0);
 
   // ===== SEND SERVER =====
   if (WiFi.status() == WL_CONNECTED) {
